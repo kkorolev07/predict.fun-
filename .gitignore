@@ -1,0 +1,28 @@
+# Секретные данные
+.env
+Bot/.env
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+env/
+.venv/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+
+# Логи
+*.log
+
+# Состояние бота (содержит пользовательские данные)
+Bot/selected_markets.json
+Bot/bot_settings.json
+

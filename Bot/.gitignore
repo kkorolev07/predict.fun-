@@ -1,0 +1,12 @@
+# Секреты
+.env
+*.env
+
+# Настройки бота
+selected_markets.json
+bot_settings.json
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
