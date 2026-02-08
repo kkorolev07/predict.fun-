@@ -35,15 +35,19 @@ MONTHS = {
 
 
 # Таймаут для запроса категории (часто отвечает дольше остальных эндпоинтов)
-CATEGORY_REQUEST_TIMEOUT = 60
+CATEGORY_REQUEST_TIMEOUT = 30
+
+# Кэш категорий: slug -> (data, timestamp). TTL 55 сек (меньше интервала проверки 60)
+_category_cache: Dict[str, tuple] = {}
+CATEGORY_CACHE_TTL = 55
 
 
 def get_category_info(client: APIClient, category_slug: str) -> Dict[str, Any]:
     """
     Получает информацию о категории включая даты.
+    Использует кэш для уменьшения дублирующих запросов.
     
     Endpoint: GET /v1/categories/{slug}
-    Используется увеличенный таймаут (60 сек), т.к. эндпоинт иногда отвечает медленно.
     
     Args:
         client: API клиент
@@ -52,12 +56,24 @@ def get_category_info(client: APIClient, category_slug: str) -> Dict[str, Any]:
     Returns:
         Словарь с данными категории включая startsAt, endsAt
     """
+    now = time.time()
+    if category_slug in _category_cache:
+        cached_data, cached_at = _category_cache[category_slug]
+        if now - cached_at < CATEGORY_CACHE_TTL:
+            log.debug(f"Кэш категории: {category_slug}")
+            return cached_data
+        del _category_cache[category_slug]
+    
     log.debug(f"Запрос категории: {category_slug}")
     response = client.get(
         f"/v1/categories/{category_slug}",
         timeout=CATEGORY_REQUEST_TIMEOUT
     )
-    return response.get("data", {})
+    data = response.get("data", {})
+    # Кэшируем только успешный ответ с датами (не пустой/ошибочный)
+    if data and (data.get("startsAt") or data.get("endsAt")):
+        _category_cache[category_slug] = (data, now)
+    return data
 
 
 def parse_date_from_ticker(ticker: str) -> Optional[datetime]:
@@ -186,7 +202,7 @@ def get_event_dates(client: APIClient, market: Dict[str, Any]) -> Dict[str, Any]
         "source": None
     }
     
-    # Пробуем получить из категории (иногда API отвечает медленно — увеличен таймаут и одна повторная попытка)
+    # Пробуем получить из категории (API клиент уже делает retry, но при сбоях возвращаем пустой результат)
     category_slug = market.get("categorySlug")
     if category_slug:
         try:
@@ -200,10 +216,16 @@ def get_event_dates(client: APIClient, market: Dict[str, Any]) -> Dict[str, Any]
                 result["source"] = "category"
         except Exception as e:
             log.warning(f"⚠️  Ошибка получения категории: {e}")
-            # Одна повторная попытка при таймауте/сетевой ошибке
-            if "timed out" in str(e).lower() or "timeout" in str(e).lower():
+            # Одна повторная попытка при любой сетевой ошибке
+            is_retryable = any(x in str(e).lower() for x in (
+                "timed out", "timeout", "connection", "remote", "disconnected", "aborted"
+            ))
+            if is_retryable:
                 try:
                     time.sleep(2)
+                    # Сбрасываем кэш для повторной попытки
+                    if category_slug in _category_cache:
+                        del _category_cache[category_slug]
                     category = get_category_info(client, category_slug)
                     starts_at = parse_iso_date(category.get("startsAt"))
                     ends_at = parse_iso_date(category.get("endsAt"))

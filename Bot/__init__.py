@@ -37,7 +37,7 @@ from .api_client import APIClient
 from .auth import authenticate, get_auth_message
 from .get_balance import get_balance, get_account_info
 from .get_markets import get_markets, display_markets, get_market_by_id
-from .get_orderbook import get_orderbook, display_orderbook, parse_orderbook
+from .get_orderbook import get_orderbook, display_orderbook
 from .get_orders import get_orders, display_orders, get_order_by_hash
 from .get_positions import get_positions, display_positions
 
@@ -62,7 +62,6 @@ __all__ = [
     # Orderbook
     "get_orderbook",
     "display_orderbook",
-    "parse_orderbook",
     # Orders
     "get_orders",
     "display_orders",

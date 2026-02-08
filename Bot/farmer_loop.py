@@ -200,9 +200,9 @@ def monitor_and_adjust(farmer, active_orders: Dict[str, Dict], last_date_check: 
     check_event_date = get_setting("check_event_date", True)
     min_hours = get_setting("min_hours_before_event", 24)  # часов до конца события (1 = 1 час, 24 = 1 день)
     
-    # Проверяем дату события реже (раз в 60 секунд) для оптимизации
+    # Проверяем дату события реже (раз в час) для оптимизации
     current_time = time.time()
-    should_check_date = check_event_date and (current_time - last_date_check >= 60)
+    should_check_date = check_event_date and (current_time - last_date_check >= 3600)
     
     for unique_key, order_info in list(active_orders.items()):
         # Проверяем запрос на остановку

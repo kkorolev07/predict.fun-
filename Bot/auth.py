@@ -18,7 +18,7 @@ https://dev.predict.fun/py-how-to-authenticate-your-api-requests
 """
 from eth_account import Account
 from eth_account.messages import encode_defunct
-from predict_sdk import OrderBuilder, ChainId, OrderBuilderOptions
+from predict_sdk import OrderBuilder, OrderBuilderOptions
 
 from api_client import APIClient
 from config import config
@@ -36,7 +36,8 @@ def get_auth_message(client: APIClient) -> str:
     """
     log.info("📨 Запрос сообщения для аутентификации...")
     
-    response = client.get("/v1/auth/message")
+    # Увеличенный таймаут для auth (эндпоинт может отвечать медленно)
+    response = client.get("/v1/auth/message", timeout=45)
     message = response.get("data", {}).get("message", "")
     
     if not message:
@@ -103,8 +104,9 @@ def authenticate_predict_account(client: APIClient) -> str:
     if not private_key.startswith("0x"):
         private_key = "0x" + private_key
     
+    # chain_id из конфига (56 mainnet, 97 testnet) — как в liquidity_farmer
     builder = OrderBuilder.make(
-        ChainId.BNB_MAINNET,
+        config.CHAIN_ID,
         private_key,
         OrderBuilderOptions(predict_account=config.PREDICT_ACCOUNT),
     )

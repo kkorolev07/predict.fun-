@@ -29,7 +29,10 @@ from settings import get_setting
 log = setup_logger("Monitor")
 
 # Таймаут для HTTP запросов
-REQUEST_TIMEOUT = 10
+REQUEST_TIMEOUT = 15
+# Повторы при сбоях DNS/сети
+ORDERBOOK_MAX_RETRIES = 3
+ORDERBOOK_RETRY_DELAY = 2
 
 
 def get_min_price() -> int:
@@ -68,7 +71,7 @@ def _rate_limit():
 
 def get_orderbook(market_id: int) -> Dict[str, Any]:
     """
-    Получает orderbook для маркета.
+    Получает orderbook для маркета. При сбоях DNS/сети делает несколько попыток.
     
     Args:
         market_id: ID маркета
@@ -77,31 +80,38 @@ def get_orderbook(market_id: int) -> Dict[str, Any]:
         Словарь с bids и asks или пустой стакан при ошибке
     """
     headers = {"x-api-key": config.API_KEY}
-    
-    try:
-        _rate_limit()
-        
-        resp = requests.get(
-            f"{config.BASE_URL}/v1/markets/{market_id}/orderbook",
-            headers=headers,
-            timeout=REQUEST_TIMEOUT
-        )
-        
-        if resp.status_code == 200:
-            return resp.json().get("data", {"bids": [], "asks": []})
-        else:
+    url = f"{config.BASE_URL}/v1/markets/{market_id}/orderbook"
+    last_error = None
+
+    for attempt in range(1, ORDERBOOK_MAX_RETRIES + 1):
+        try:
+            _rate_limit()
+            resp = requests.get(url, headers=headers, timeout=REQUEST_TIMEOUT)
+            if resp.status_code == 200:
+                return resp.json().get("data", {"bids": [], "asks": []})
             log.warning(f"⚠️  Ошибка получения стакана ({resp.status_code}): {market_id}")
             return {"bids": [], "asks": []}
-            
-    except requests.exceptions.Timeout:
-        log.error(f"❌ Таймаут при получении стакана: {market_id}")
-        return {"bids": [], "asks": []}
-    except requests.exceptions.RequestException as e:
-        log.error(f"❌ Ошибка сети при получении стакана: {e}")
-        return {"bids": [], "asks": []}
-    except Exception as e:
-        log.error(f"❌ Неожиданная ошибка при получении стакана: {e}")
-        return {"bids": [], "asks": []}
+        except requests.exceptions.Timeout as e:
+            last_error = e
+            log.warning(f"⚠️  Таймаут стакана {market_id}, попытка {attempt}/{ORDERBOOK_MAX_RETRIES}")
+        except requests.exceptions.RequestException as e:
+            last_error = e
+            is_dns = "resolve" in str(e).lower() or "nodename" in str(e).lower() or "NameResolutionError" in type(e).__name__
+            if is_dns and attempt == 1:
+                log.error(f"❌ Ошибка сети при получении стакана: {e}")
+                log.info("💡 Проверьте интернет и DNS (например, в настройках Wi‑Fi укажите DNS 8.8.8.8 или 1.1.1.1).")
+            else:
+                log.error(f"❌ Ошибка сети при получении стакана: {e}")
+            if attempt < ORDERBOOK_MAX_RETRIES:
+                log.info(f"🔄 Повтор через {ORDERBOOK_RETRY_DELAY} сек...")
+                time.sleep(ORDERBOOK_RETRY_DELAY)
+
+    if last_error:
+        if "resolve" in str(last_error).lower() or "nodename" in str(last_error).lower():
+            log.error("❌ Не удалось разрешить api.predict.fun. Проверьте DNS и интернет.")
+        else:
+            log.error(f"❌ Стакан после {ORDERBOOK_MAX_RETRIES} попыток: {last_error}")
+    return {"bids": [], "asks": []}
 
 
 def get_safe_sell_price(orderbook: Dict[str, Any], is_no_outcome: bool = False) -> Optional[int]:

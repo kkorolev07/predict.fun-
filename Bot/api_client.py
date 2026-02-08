@@ -35,8 +35,17 @@ log = setup_logger("API.Client")
 
 # Rate limiting настройки
 MIN_REQUEST_INTERVAL = 0.1  # Минимум 100ms между запросами
-MAX_RETRIES = 3  # Максимум попыток при 429
+MAX_RETRIES = 3  # Максимум попыток при 429 или сетевых ошибках
 RETRY_DELAY = 5  # Секунд ожидания при 429
+
+# Исключения при которых делаем retry (сеть, таймаут, разрыв соединения)
+RETRYABLE_EXCEPTIONS = (
+    requests.exceptions.Timeout,
+    requests.exceptions.ConnectionError,
+    requests.exceptions.ChunkedEncodingError,
+    ConnectionResetError,
+    BrokenPipeError,
+)
 
 
 class APIClient:
@@ -150,35 +159,55 @@ class APIClient:
         if params:
             log.debug(f"Параметры: {params}")
         
+        last_exception = None
+        response = None
         for attempt in range(MAX_RETRIES):
-            # Rate limiting
-            self._rate_limit()
-            
-            # Выполняем запрос
-            response = self.session.get(
-                url,
-                headers=headers,
-                params=params,
-                timeout=request_timeout
-            )
-            
-            # Логируем статус ответа
-            log.debug(f"Ответ: {response.status_code}")
-            
-            # Обработка rate limiting (429)
-            if response.status_code == 429:
-                retry_after = int(response.headers.get("Retry-After", RETRY_DELAY))
-                log.warning(f"⚠️  Rate limit! Ожидание {retry_after} сек...")
-                time.sleep(retry_after)
-                continue
-            
-            # Проверяем на ошибки HTTP
-            response.raise_for_status()
-            
-            return response.json()
+            try:
+                # Rate limiting
+                self._rate_limit()
+                
+                # Выполняем запрос
+                response = self.session.get(
+                    url,
+                    headers=headers,
+                    params=params,
+                    timeout=request_timeout
+                )
+                
+                # Логируем статус ответа
+                log.debug(f"Ответ: {response.status_code}")
+                
+                # Обработка rate limiting (429)
+                if response.status_code == 429:
+                    retry_after = int(response.headers.get("Retry-After", RETRY_DELAY))
+                    log.warning(f"⚠️  Rate limit! Ожидание {retry_after} сек...")
+                    time.sleep(retry_after)
+                    continue
+                
+                # Проверяем на ошибки HTTP
+                response.raise_for_status()
+                
+                try:
+                    return response.json()
+                except ValueError:
+                    log.warning("⚠️  Пустой или невалидный JSON ответ")
+                    return {}
+                    
+            except RETRYABLE_EXCEPTIONS as e:
+                last_exception = e
+                log.warning(f"⚠️  Сетевая ошибка (попытка {attempt + 1}/{MAX_RETRIES}): {e}")
+                if attempt < MAX_RETRIES - 1:
+                    delay = RETRY_DELAY
+                    log.info(f"🔄 Повтор через {delay} сек...")
+                    time.sleep(delay)
+                else:
+                    raise
         
-        # Все попытки исчерпаны
-        response.raise_for_status()
+        # Все попытки исчерпаны (например, 429 все 3 раза)
+        if response is not None:
+            response.raise_for_status()
+        if last_exception:
+            raise last_exception
         return {}
     
     def post(
@@ -210,35 +239,55 @@ class APIClient:
             # Не логируем полные данные (могут быть секреты)
             log.debug(f"Ключи данных: {list(data.keys())}")
         
+        last_exception = None
+        response = None
         for attempt in range(MAX_RETRIES):
-            # Rate limiting
-            self._rate_limit()
-            
-            # Выполняем запрос
-            response = self.session.post(
-                url,
-                headers=headers,
-                json=data,
-                timeout=config.REQUEST_TIMEOUT
-            )
-            
-            # Логируем статус ответа
-            log.debug(f"Ответ: {response.status_code}")
-            
-            # Обработка rate limiting (429)
-            if response.status_code == 429:
-                retry_after = int(response.headers.get("Retry-After", RETRY_DELAY))
-                log.warning(f"⚠️  Rate limit! Ожидание {retry_after} сек...")
-                time.sleep(retry_after)
-                continue
-            
-            # Проверяем на ошибки HTTP
-            response.raise_for_status()
-            
-            return response.json()
+            try:
+                # Rate limiting
+                self._rate_limit()
+                
+                # Выполняем запрос
+                response = self.session.post(
+                    url,
+                    headers=headers,
+                    json=data,
+                    timeout=config.REQUEST_TIMEOUT
+                )
+                
+                # Логируем статус ответа
+                log.debug(f"Ответ: {response.status_code}")
+                
+                # Обработка rate limiting (429)
+                if response.status_code == 429:
+                    retry_after = int(response.headers.get("Retry-After", RETRY_DELAY))
+                    log.warning(f"⚠️  Rate limit! Ожидание {retry_after} сек...")
+                    time.sleep(retry_after)
+                    continue
+                
+                # Проверяем на ошибки HTTP
+                response.raise_for_status()
+                
+                try:
+                    return response.json()
+                except ValueError:
+                    log.warning("⚠️  Пустой или невалидный JSON ответ")
+                    return {}
+                    
+            except RETRYABLE_EXCEPTIONS as e:
+                last_exception = e
+                log.warning(f"⚠️  Сетевая ошибка (попытка {attempt + 1}/{MAX_RETRIES}): {e}")
+                if attempt < MAX_RETRIES - 1:
+                    delay = RETRY_DELAY
+                    log.info(f"🔄 Повтор через {delay} сек...")
+                    time.sleep(delay)
+                else:
+                    raise
         
         # Все попытки исчерпаны
-        response.raise_for_status()
+        if response is not None:
+            response.raise_for_status()
+        if last_exception:
+            raise last_exception
         return {}
     
     def set_jwt(self, token: str) -> None:
